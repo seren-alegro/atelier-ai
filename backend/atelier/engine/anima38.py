@@ -1274,11 +1274,7 @@ class Anima38Pipeline:
 
         cond, neg_cond = self.encode_prompt(kwargs["prompt"],
                                             kwargs["negative_prompt"])
-        # CFG: cond/new_cond concat (diffusers 관례)
-        if neg_cond is not None and kwargs["guidance_scale"] > 1.0:
-            cond_in = torch.cat([neg_cond, cond], dim=0)
-        else:
-            cond_in = cond
+        cond_in = cond
 
         h, w = kwargs["height"], kwargs["width"]
         lat_h, lat_w = h // 8, w // 8  # SDXL VAE 압축률 가정 (미확인)
@@ -1289,14 +1285,22 @@ class Anima38Pipeline:
             dtype=getattr(torch, self.torch_dtype),
         )
         batch = latents.shape[0]
-        if cond_in.shape[0] == 1 and batch > 1:
+        use_cfg = neg_cond is not None and kwargs["guidance_scale"] > 1.0
+        if use_cfg:
+            # neg/pos를 각각 batch만큼 확장한 뒤 concat (프롬프트 뒤섞임 방지)
+            neg_b = (neg_cond.expand(batch, -1, -1)
+                     if neg_cond.shape[0] == 1 else neg_cond)
+            pos_b = (cond.expand(batch, -1, -1)
+                     if cond.shape[0] == 1 else cond)
+            cond_in = torch.cat([neg_b, pos_b], dim=0)
+        elif cond_in.shape[0] == 1 and batch > 1:
             cond_in = cond_in.expand(batch, -1, -1)
 
         dit = self._dit
         for t in scheduler.timesteps:
-            t_batch = t.expand(batch).to(self.device)
+            t_batch = t.expand(batch * 2 if use_cfg else batch).to(self.device)
             with torch.no_grad():
-                if neg_cond is not None and kwargs["guidance_scale"] > 1.0:
+                if use_cfg:
                     lat_in = torch.cat([latents, latents], dim=0)
                     h_pred, _ = dit(lat_in, t_batch, cond_in)
                     # h_pred는 토큰 시퀀스 — unpatchify는 VAE 디코드 직전에
@@ -1322,8 +1326,8 @@ class Anima38Pipeline:
         p = self._config.patch_size
         b, t, _ = tokens.shape
         ch = 16
-        x = tokens.view(b, lat_h // p, lat_w // p, p, p, ch)
-        x = x.permute(0, 5, 1, 3, 2, 4).reshape(b, ch, lat_h, lat_w)
+        x = tokens.view(b, lat_h // p, lat_w // p, ch, p, p)
+        x = x.permute(0, 3, 1, 4, 2, 5).reshape(b, ch, lat_h, lat_w)
         return x
 
     def _decode(self, latents):
@@ -1457,7 +1461,11 @@ class Anima2BPipeline:
                 m = re.match(r"net\.blocks\.(\d+)\.", k)
                 if m:
                     blocks.add(int(m.group(1)))
-        return len(blocks) or 28
+        if not blocks:
+            raise RuntimeError(
+                "Anima DiT 블록(net.blocks.*)을 찾지 못했어요. "
+                "Anima 체크포인트 파일이 맞는지 확인해주세요.")
+        return len(blocks)
 
     def _find_te06(self) -> str | None:
         """Qwen3 0.6B TE 찾기."""
@@ -1510,7 +1518,14 @@ class Anima2BPipeline:
         vae = AutoencoderKLQwenImage()
         state = load_file(vae_path, device="cpu")
         # 키 매핑이 필요하면 여기서 처리
-        vae.load_state_dict(state, strict=False)
+        result = vae.load_state_dict(state, strict=False)
+        if result.missing_keys or result.unexpected_keys:
+            # 키가 안 맞으면 랜덤 가중치가 섞이므로 반드시 흔적을 남긴다
+            print(f"[atelier] VAE 로드 키 불일치: "
+                  f"missing={len(result.missing_keys)} "
+                  f"unexpected={len(result.unexpected_keys)} "
+                  f"(missing 예시: {list(result.missing_keys)[:3]}, "
+                  f"unexpected 예시: {list(result.unexpected_keys)[:3]})")
         vae.to(device=device, dtype=dtype)
         vae.eval()
         return vae
@@ -1567,10 +1582,7 @@ class Anima2BPipeline:
 
         cond, neg_cond = self.encode_prompt(kwargs["prompt"],
                                             kwargs["negative_prompt"])
-        if neg_cond is not None and kwargs["guidance_scale"] > 1.0:
-            cond_in = torch.cat([neg_cond, cond], dim=0)
-        else:
-            cond_in = cond
+        cond_in = cond
 
         h, w = kwargs["height"], kwargs["width"]
         lat_h, lat_w = h // 8, w // 8
@@ -1581,14 +1593,22 @@ class Anima2BPipeline:
             dtype=getattr(torch, self.torch_dtype),
         )
         batch = latents.shape[0]
-        if cond_in.shape[0] == 1 and batch > 1:
+        use_cfg = neg_cond is not None and kwargs["guidance_scale"] > 1.0
+        if use_cfg:
+            # neg/pos를 각각 batch만큼 확장한 뒤 concat (프롬프트 뒤섞임 방지)
+            neg_b = (neg_cond.expand(batch, -1, -1)
+                     if neg_cond.shape[0] == 1 else neg_cond)
+            pos_b = (cond.expand(batch, -1, -1)
+                     if cond.shape[0] == 1 else cond)
+            cond_in = torch.cat([neg_b, pos_b], dim=0)
+        elif cond_in.shape[0] == 1 and batch > 1:
             cond_in = cond_in.expand(batch, -1, -1)
 
         dit = self._dit
         for t in scheduler.timesteps:
-            t_batch = t.expand(batch).to(self.device)
+            t_batch = t.expand(batch * 2 if use_cfg else batch).to(self.device)
             with torch.no_grad():
-                if neg_cond is not None and kwargs["guidance_scale"] > 1.0:
+                if use_cfg:
                     lat_in = torch.cat([latents, latents], dim=0)
                     h_pred, _ = dit(lat_in, t_batch, cond_in)
                     noise_pred = self._unpatchify(h_pred, lat_h, lat_w)
@@ -1609,8 +1629,8 @@ class Anima2BPipeline:
         p = self._config.patch_size
         b, t, _ = tokens.shape
         ch = 16
-        x = tokens.view(b, lat_h // p, lat_w // p, p, p, ch)
-        x = x.permute(0, 5, 1, 3, 2, 4).reshape(b, ch, lat_h, lat_w)
+        x = tokens.view(b, lat_h // p, lat_w // p, ch, p, p)
+        x = x.permute(0, 3, 1, 4, 2, 5).reshape(b, ch, lat_h, lat_w)
         return x
 
     def _decode(self, latents):
@@ -1618,9 +1638,21 @@ class Anima2BPipeline:
         from PIL import Image
         import numpy as np
         vae = self._vae
-        scale = getattr(getattr(vae, "config", None), "scaling_factor", 0.18215)
+        cfg = getattr(vae, "config", None)
         with torch.no_grad():
-            imgs = vae.decode(latents / scale).sample
+            # AutoencoderKLQwenImage는 5D (B, C, T, H, W) 입력 전용이며
+            # scaling_factor 대신 latents_mean/std 역정규화를 쓴다
+            # (diffusers QwenImage 파이프라인과 동일 규약, 실측 확인).
+            z = latents.unsqueeze(2)
+            mean = getattr(cfg, "latents_mean", None)
+            std = getattr(cfg, "latents_std", None)
+            if mean is not None and std is not None:
+                mean_t = torch.tensor(
+                    mean, device=z.device, dtype=z.dtype).view(1, -1, 1, 1, 1)
+                std_t = torch.tensor(
+                    std, device=z.device, dtype=z.dtype).view(1, -1, 1, 1, 1)
+                z = z * std_t + mean_t
+            imgs = vae.decode(z).sample[:, :, 0]
         imgs = (imgs / 2 + 0.5).clamp(0, 1)
         imgs = (imgs.cpu().permute(0, 2, 3, 1).float().numpy() * 255
                 ).round().astype(np.uint8)

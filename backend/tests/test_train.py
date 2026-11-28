@@ -111,6 +111,50 @@ def test_train_accepts_and_reports_progress(client, tmp_path, monkeypatch):
     assert calls == [1, 2, 3]
 
 
+def test_train_output_name_traversal_sanitized(client, tmp_path, monkeypatch):
+    """output_name의 경로 탈출 시도가 basename으로 무력화된다 (D9)."""
+    ds = tmp_path / "ds"
+    ds.mkdir()
+    (ds / "a.png").write_bytes(make_png_bytes())
+    fake_out = tmp_path / "lora.safetensors"
+    fake_out.write_bytes(b"fake-lora")
+    monkeypatch.setattr(train_module, "train_lora", lambda cfg: str(fake_out))
+
+    r = client.post("/api/train", json={
+        "model": "base.safetensors",
+        "dataset_dir": str(ds),
+        "output_name": "../../evil",
+    })
+    assert r.status_code == 202
+    job_id = r.json()["job_id"]
+    final = None
+    for _ in range(100):
+        final = client.get(f"/api/train-jobs/{job_id}").json()
+        if final["status"] in ("done", "error"):
+            break
+    assert final["status"] == "done", final
+    assert final["results"] == ["evil.safetensors"]
+    # lora 폴더 안에만 생기고 밖에는 없다
+    assert (tmp_path / "models" / "lora" / "evil.safetensors").is_file()
+    assert not (tmp_path / "evil.safetensors").exists()
+
+
+def test_train_conflict_when_lock_held(client, tmp_path):
+    """학습 락이 잡혀 있으면 409 (D9)."""
+    ds = tmp_path / "ds"
+    ds.mkdir()
+    (ds / "a.png").write_bytes(make_png_bytes())
+    assert train_module._train_lock.acquire(blocking=False)
+    try:
+        r = client.post("/api/train", json={
+            "model": "base.safetensors",
+            "dataset_dir": str(ds),
+        })
+        assert r.status_code == 409
+    finally:
+        train_module._train_lock.release()
+
+
 def test_train_job_404(client):
     r = client.get("/api/train-jobs/does-not-exist")
     assert r.status_code == 404

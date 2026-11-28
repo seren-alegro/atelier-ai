@@ -64,6 +64,25 @@ def test_dit_forward_tiny():
     assert h2.shape == (1, 16, 64)
 
 
+def test_unpatchify_golden_channel_major():
+    """골든 벡터: 토큰은 channel-major (C,p,p) 레이아웃이어야 한다.
+
+    2x2 latent, 채널 c 값 = (c+1)*1000 + 픽셀 오프셋 0..3.
+    (p,p,C) 레이아웃으로 복원하면 [1000,2000,3000,4000,1001,...]로
+    섞여 즉시 불일치가 검출된다 (D1 회귀 테스트).
+    """
+    torch = pytest.importorskip("torch")
+    pipe = a38.Anima2BPipeline.__new__(a38.Anima2BPipeline)
+    pipe._config = a38.AnimaDiTConfig()
+    x = torch.zeros(1, 16, 2, 2)
+    for c in range(16):
+        x[0, c] = (c + 1) * 1000 + torch.arange(4).reshape(2, 2)
+    # channel-major 토큰: 채널별로 4픽셀이 묶인다
+    token = torch.cat([(x[0, c].reshape(-1)) for c in range(16)])
+    out = pipe._unpatchify(token.reshape(1, 1, 64), 2, 2)
+    assert torch.equal(out, x)
+
+
 def test_connector_forward_tiny():
     torch = pytest.importorskip("torch")
     conn = a38.build_connector_v2(_tiny_cfg())

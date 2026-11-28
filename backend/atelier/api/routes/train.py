@@ -40,6 +40,7 @@ class TrainRequest(BaseModel):
 
 
 def _run_train_sync(job_id: str, cfg: TrainConfig, out_name: str) -> None:
+    # 락은 train() 접수 시점에 잡혀 있다 (동시 학습이면 409). 여기서 해제.
     job = _train_jobs[job_id]
     try:
         job["status"] = "running"
@@ -62,6 +63,8 @@ def _run_train_sync(job_id: str, cfg: TrainConfig, out_name: str) -> None:
     except Exception as e:  # noqa: BLE001 - 에러 메시지를 그대로 저장
         job["status"] = "error"
         job["error"] = str(e)
+    finally:
+        _train_lock.release()
 
 
 @router.post("/api/train", status_code=202)
@@ -78,6 +81,15 @@ def train(req: TrainRequest):
     if not imgs:
         raise HTTPException(
             status_code=422, detail="데이터셋 폴더에 이미지가 없어요.")
+
+    # 저장 파일명은 basename만 허용 (경로 탈출 차단)
+    out_name = os.path.basename(req.output_name.strip())
+    if not out_name or out_name in (".", ".."):
+        raise HTTPException(
+            status_code=422, detail="저장 파일명이 올바르지 않아요.")
+    if not _train_lock.acquire(blocking=False):
+        raise HTTPException(
+            status_code=409, detail="이미 학습이 진행 중이에요.")
 
     out_dir = os.path.join(models_module.models_dir(), "lora")
     os.makedirs(out_dir, exist_ok=True)
@@ -109,11 +121,15 @@ def train(req: TrainRequest):
     }
     thread = threading.Thread(
         target=_run_train_sync,
-        args=(job_id, cfg, req.output_name),
+        args=(job_id, cfg, out_name),
         daemon=True,
         name=f"atelier-train-{job_id[:8]}",
     )
-    thread.start()
+    try:
+        thread.start()
+    except Exception:
+        _train_lock.release()
+        raise
     return {"job_id": job_id, "status": "queued",
             "total_steps": total_steps}
 

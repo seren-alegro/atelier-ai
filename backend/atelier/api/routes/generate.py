@@ -33,6 +33,9 @@ _jobs: dict[str, dict] = {}
 _pipeline: Pipeline | None = None
 # RLock: get_pipeline() 안에서 _ensure_loaded()를 호출해도 데드락 없음
 _pipeline_lock = threading.RLock()
+# 추론 직렬화 락: 동시 생성(연타)으로 인한 VRAM OOM과
+# 모델 전환 vs 진행 중 생성 레이스를 함께 막는다
+_inference_lock = threading.Lock()
 
 # 업로드 크기 상한 (50MB). 로컬 앱이지만 거대 base64가 메모리/디스크를 고갈시키는 것을 방지.
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
@@ -50,21 +53,22 @@ class GenerateRequest(BaseModel):
 
 
 def configure(model_path: str, output_dir: str = "outputs") -> None:
-    """파이프라인을 설정하고 로드한다."""
+    """파이프라인을 설정하고 로드한다. 생성 중이면 끝날 때까지 대기."""
     from atelier.api.routes import models as models_module
-    if models_module.is_anima38_pack_dir(model_path):
-        from atelier.engine.anima38 import Anima38Pipeline
-        pipe = Anima38Pipeline(pack_dir=model_path, output_dir=output_dir)
-    else:
-        # Anima DiT 단일 파일 (2b 등)인지 확인
-        from atelier.engine import anima38 as a38
-        if a38.is_anima_dit_file(model_path):
-            pipe = a38.Anima2BPipeline(model_path=model_path,
-                                       output_dir=output_dir)
+    with _inference_lock:
+        if models_module.is_anima38_pack_dir(model_path):
+            from atelier.engine.anima38 import Anima38Pipeline
+            pipe = Anima38Pipeline(pack_dir=model_path, output_dir=output_dir)
         else:
-            pipe = Pipeline(model_path=model_path, output_dir=output_dir)
-    _ensure_loaded(pipe)
-    set_pipeline(pipe)
+            # Anima DiT 단일 파일 (2b 등)인지 확인
+            from atelier.engine import anima38 as a38
+            if a38.is_anima_dit_file(model_path):
+                pipe = a38.Anima2BPipeline(model_path=model_path,
+                                           output_dir=output_dir)
+            else:
+                pipe = Pipeline(model_path=model_path, output_dir=output_dir)
+        _ensure_loaded(pipe)
+        set_pipeline(pipe)
 
 
 def set_pipeline(pipe: Pipeline | None) -> None:
@@ -167,19 +171,20 @@ def _run_job_sync(
     try:
         pipe = get_pipeline()
         _ensure_loaded(pipe)
-        if mode == "txt2img":
-            paths = pipe.txt2img(params, loras)
-            if params.get("hires_fix_enabled"):
-                # Hires Fix: Lanczos 확대 → img2img로 살짝 다시 그리기
-                from atelier.engine import hiresfix as hiresfix_engine
-                paths = hiresfix_engine.apply_hires_fix(
-                    pipe, params, loras, paths)
-        elif mode == "img2img":
-            paths = pipe.img2img(params, image_path, loras)
-        elif mode == "pose":
-            paths = pipe.pose(params, image_path, loras)
-        else:
-            paths = pipe.inpaint(params, image_path, mask_path, loras)
+        with _inference_lock:
+            if mode == "txt2img":
+                paths = pipe.txt2img(params, loras)
+                if params.get("hires_fix_enabled"):
+                    # Hires Fix: Lanczos 확대 → img2img로 살짝 다시 그리기
+                    from atelier.engine import hiresfix as hiresfix_engine
+                    paths = hiresfix_engine.apply_hires_fix(
+                        pipe, params, loras, paths)
+            elif mode == "img2img":
+                paths = pipe.img2img(params, image_path, loras)
+            elif mode == "pose":
+                paths = pipe.pose(params, image_path, loras)
+            else:
+                paths = pipe.inpaint(params, image_path, mask_path, loras)
         job["status"] = "done"
         job["results"] = [
             "/api/results/" + os.path.basename(p) for p in paths
