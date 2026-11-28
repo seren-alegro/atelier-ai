@@ -100,7 +100,14 @@ def get_pipeline() -> Pipeline:
             from atelier.engine.anima38 import Anima38Pipeline
             pipe = Anima38Pipeline(pack_dir=model_path, output_dir=output_dir)
         else:
-            pipe = Pipeline(model_path=model_path, output_dir=output_dir)
+            # Anima DiT 단일 파일 (2b/2.9b 등)인지 확인 — configure()와 동일 분기.
+            # 이 분기가 없으면 재시작 후 저장된 활성 모델이 SDXL로 잘못 로드된다.
+            from atelier.engine import anima38 as a38
+            if a38.is_anima_dit_file(model_path):
+                pipe = a38.Anima2BPipeline(model_path=model_path,
+                                            output_dir=output_dir)
+            else:
+                pipe = Pipeline(model_path=model_path, output_dir=output_dir)
         _ensure_loaded(pipe)
         _pipeline = pipe
         return _pipeline

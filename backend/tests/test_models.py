@@ -160,6 +160,26 @@ def test_get_pipeline_uses_saved_active(client, tmp_path, monkeypatch):
     gen.set_pipeline(None)
 
 
+def test_get_pipeline_routes_anima_dit_to_anima_pipeline(
+        client, tmp_path, monkeypatch):
+    """재시작 후 Anima DiT 단일 파일이 SDXL Pipeline으로 잘못 로드되지 않는다."""
+    from atelier.engine import anima38 as a38
+
+    class FakeAnimaPipeline(FakePipeline):
+        pass
+
+    monkeypatch.setattr(gen, "Pipeline", FakePipeline)
+    monkeypatch.setattr(a38, "is_anima_dit_file", lambda p: True)
+    monkeypatch.setattr(a38, "Anima2BPipeline", FakeAnimaPipeline)
+    monkeypatch.setenv("ATELIER_MODEL_PATH", str(tmp_path / "anima2b.safetensors"))
+    (tmp_path / "anima2b.safetensors").write_bytes(b"x")
+    gen.set_pipeline(None)
+    pipe = gen.get_pipeline()
+    assert isinstance(pipe, FakeAnimaPipeline)
+    assert pipe.model_path.endswith("anima2b.safetensors")
+    gen.set_pipeline(None)
+
+
 def test_get_pipeline_ignores_missing_saved_file(client, tmp_path, monkeypatch):
     """저장된 모델 파일이 사라졌으면 503."""
     import json
