@@ -1,0 +1,50 @@
+name: Test
+
+# push/PR마다 백엔드 pytest + 프론트 vitest/빌드를 돌리는 테스트 게이트.
+# release.yml의 build 잡도 이 워크플로를 선행 조건으로 호출한다 (workflow_call).
+
+on:
+  push:
+  pull_request:
+  workflow_call:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: uv 설치
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Python 설치
+        run: uv python install 3.12
+
+      - name: 백엔드 테스트 (CPU torch)
+        working-directory: backend
+        run: |
+          uv venv
+          uv pip install torch --index-url https://download.pytorch.org/whl/cpu
+          uv pip install -e . pytest
+          uv run --no-sync pytest tests/ -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: 프론트엔드 테스트 + 빌드
+        working-directory: frontend
+        run: |
+          npm ci
+          npm test
+          npm run build
