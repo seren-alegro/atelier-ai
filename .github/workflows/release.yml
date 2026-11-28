@@ -33,8 +33,11 @@ jobs:
             echo "수동 실행: 버전 검사를 건너뜁니다."
           fi
 
+  test:
+    uses: ./.github/workflows/test.yml
+
   build:
-    needs: preflight
+    needs: [preflight, test]
     strategy:
       fail-fast: false
       matrix:
