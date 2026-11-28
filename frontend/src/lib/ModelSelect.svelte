@@ -7,7 +7,6 @@
     loadModels,
     activateModel,
     checkpoints,
-    anima38packs,
     vaes,
     textEncoders,
     selectVae,
@@ -15,8 +14,6 @@
   } from './models.svelte.js';
 
   const cps = $derived(checkpoints());
-  const packs = $derived(anima38packs());
-  const allModels = $derived([...cps, ...packs]);
   const vs = $derived(vaes());
   const tes = $derived(textEncoders());
 
@@ -39,17 +36,14 @@
       class="select"
       value={modelStore.data?.active ?? ''}
       onchange={onChange}
-      disabled={modelStore.loading || allModels.length === 0}
+      disabled={modelStore.loading || cps.length === 0}
       aria-label={t('msel.label')}
     >
-      {#if allModels.length === 0}
+      {#if cps.length === 0}
         <option value="">{t('msel.noModel')}</option>
       {/if}
       {#each cps as m (m.name)}
         <option value={m.name}>{m.name}</option>
-      {/each}
-      {#each packs as m (m.name)}
-        <option value={m.name}>{m.name} {t('msel.packSuffix')}</option>
       {/each}
     </select>
   </div>

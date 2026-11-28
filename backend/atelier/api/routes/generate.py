@@ -27,7 +27,8 @@ from atelier.api.routes import history as history_module
 
 router = APIRouter()
 
-# job_id -> job dict. 키: job_id, mode, params, status, created_at, results, error
+# job_id -> job dict. 키: job_id, mode, params, status, created_at, results,
+# error, notices (파이프라인이 남긴 사용자 안내 — 예: Anima LoRA 미지원)
 _jobs: dict[str, dict] = {}
 
 _pipeline: Pipeline | None = None
@@ -54,19 +55,14 @@ class GenerateRequest(BaseModel):
 
 def configure(model_path: str, output_dir: str = "outputs") -> None:
     """파이프라인을 설정하고 로드한다. 생성 중이면 끝날 때까지 대기."""
-    from atelier.api.routes import models as models_module
     with _inference_lock:
-        if models_module.is_anima38_pack_dir(model_path):
-            from atelier.engine.anima38 import Anima38Pipeline
-            pipe = Anima38Pipeline(pack_dir=model_path, output_dir=output_dir)
+        # Anima DiT 단일 파일 (2B/2.9B)인지 확인
+        from atelier.engine import anima as anima_engine
+        if anima_engine.is_anima_dit_file(model_path):
+            pipe = anima_engine.AnimaPipeline(model_path=model_path,
+                                              output_dir=output_dir)
         else:
-            # Anima DiT 단일 파일 (2b 등)인지 확인
-            from atelier.engine import anima38 as a38
-            if a38.is_anima_dit_file(model_path):
-                pipe = a38.Anima2BPipeline(model_path=model_path,
-                                           output_dir=output_dir)
-            else:
-                pipe = Pipeline(model_path=model_path, output_dir=output_dir)
+            pipe = Pipeline(model_path=model_path, output_dir=output_dir)
         _ensure_loaded(pipe)
         set_pipeline(pipe)
 
@@ -99,19 +95,14 @@ def get_pipeline() -> Pipeline:
             )
         # 출력 폴더는 데이터 디렉토리로 고정 (실행 CWD에 따라 흩어지지 않게)
         output_dir = os.path.join(history_module.data_dir(), "outputs")
-        if models_module.is_anima38_pack_dir(model_path):
-            # Anima 3.8b 팩: 커스텀 DiT 파이프라인
-            from atelier.engine.anima38 import Anima38Pipeline
-            pipe = Anima38Pipeline(pack_dir=model_path, output_dir=output_dir)
+        # Anima DiT 단일 파일 (2B/2.9B)인지 확인 — configure()와 동일 분기.
+        # 이 분기가 없으면 재시작 후 저장된 활성 모델이 SDXL로 잘못 로드된다.
+        from atelier.engine import anima as anima_engine
+        if anima_engine.is_anima_dit_file(model_path):
+            pipe = anima_engine.AnimaPipeline(model_path=model_path,
+                                              output_dir=output_dir)
         else:
-            # Anima DiT 단일 파일 (2b/2.9b 등)인지 확인 — configure()와 동일 분기.
-            # 이 분기가 없으면 재시작 후 저장된 활성 모델이 SDXL로 잘못 로드된다.
-            from atelier.engine import anima38 as a38
-            if a38.is_anima_dit_file(model_path):
-                pipe = a38.Anima2BPipeline(model_path=model_path,
-                                            output_dir=output_dir)
-            else:
-                pipe = Pipeline(model_path=model_path, output_dir=output_dir)
+            pipe = Pipeline(model_path=model_path, output_dir=output_dir)
         _ensure_loaded(pipe)
         _pipeline = pipe
         return _pipeline
@@ -185,6 +176,9 @@ def _run_job_sync(
                 paths = pipe.pose(params, image_path, loras)
             else:
                 paths = pipe.inpaint(params, image_path, mask_path, loras)
+            # 파이프라인이 남긴 안내를 job 메타로 전달 (락 안에서 읽어야
+            # 다음 작업이 last_notices를 덮어쓰기 전에 확보할 수 있다)
+            job["notices"] = list(getattr(pipe, "last_notices", []) or [])
         job["status"] = "done"
         job["results"] = [
             "/api/results/" + os.path.basename(p) for p in paths
@@ -254,6 +248,7 @@ def generate(req: GenerateRequest):
         "created_at": time.time(),
         "results": [],
         "error": None,
+        "notices": [],
     }
     thread = threading.Thread(
         target=_run_job_sync,
@@ -279,6 +274,7 @@ def get_job(job_id: str):
         "created_at": job["created_at"],
         "results": job["results"],
         "error": job["error"],
+        "notices": job.get("notices", []),
     }
 
 

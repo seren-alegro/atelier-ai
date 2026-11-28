@@ -152,6 +152,31 @@ def test_generate_txt2img_flow(client):
     assert r.content.startswith(b"\x89PNG")
 
 
+def test_job_notices_default_empty(client):
+    """안내 없는 파이프라인의 job은 notices가 빈 목록이다."""
+    r = client.post("/api/generate",
+                    json={"mode": "txt2img", "params": defaults()})
+    assert r.status_code == 202
+    job = wait_done(client, r.json()["job_id"])
+    assert job["status"] == "done"
+    assert job["notices"] == []
+
+
+def test_job_notices_from_pipeline(client, tmp_path):
+    """파이프라인의 last_notices가 job 메타(notices)로 노출된다 (Ticket 4)."""
+    class NoticePipeline(FakePipeline):
+        last_notices = ["Anima에서는 LoRA가 지원되지 않아 건너뜁니다."]
+
+    gen.set_pipeline(NoticePipeline(str(tmp_path / "outputs-notice")))
+    r = client.post("/api/generate",
+                    json={"mode": "txt2img", "params": defaults()})
+    assert r.status_code == 202
+    job = wait_done(client, r.json()["job_id"])
+    assert job["status"] == "done"
+    assert job["notices"] == [
+        "Anima에서는 LoRA가 지원되지 않아 건너뜁니다."]
+
+
 def test_generate_img2img_flow(client):
     r = client.post("/api/generate",
                     json={"mode": "img2img", "params": defaults(),

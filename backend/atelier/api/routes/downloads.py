@@ -1,8 +1,7 @@
 """모델 다운로드 API (URL 붙여넣기 방식, SwarmUI식).
 
-- POST /api/downloads: {url, kind, pack_dir?} → 백그라운드 다운로드 시작
+- POST /api/downloads: {url, kind} → 백그라운드 다운로드 시작
 - GET /api/downloads/{job_id}: 진행 상태 (프론트가 1초 간격 폴링)
-- GET /api/pack-missing/{pack_name}: pack_status() 얇은 래퍼
 
 지원 URL:
 - Civitai 모델 페이지(civitai.com/models/<id>): API로 downloadUrl·타입 조회
@@ -10,7 +9,7 @@
 - 그 외 직접 URL: 그대로 스트리밍 다운로드
 
 저장 위치: checkpoint→models_dir()/, lora→models_dir()/lora/,
-pack→models_dir()/<pack_dir>/ (기존 팩 디렉토리).
+vae→models_dir()/vae/, text_encoder→models_dir()/text_encoders/.
 다운로드는 .part 임시 파일에 쓰고 완료 후 원자적 rename.
 """
 
@@ -26,12 +25,12 @@ import httpx
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from atelier.api.routes.models import _resolve_dir, models_dir
+from atelier.api.routes.models import models_dir
 
 router = APIRouter()
 
 ALLOWED_EXTS = (".safetensors", ".ckpt", ".pt")
-KINDS = ("auto", "checkpoint", "lora", "vae", "text_encoder", "pack")
+KINDS = ("auto", "checkpoint", "lora", "vae", "text_encoder")
 
 CIVITAI_API = "https://civitai.com/api/v1"
 #: Civitai 모델 타입 → 내부 kind
@@ -236,8 +235,7 @@ def _download_worker(
 
 class DownloadRequest(BaseModel):
     url: str
-    kind: str = "auto"  # auto | checkpoint | lora | vae | text_encoder | pack
-    pack_dir: str | None = None  # kind=pack일 때 기존 팩 디렉토리명
+    kind: str = "auto"  # auto | checkpoint | lora | vae | text_encoder
     civitai_api_key: str | None = None  # Civitai 다운로드용 본인 API 키
 
 
@@ -253,7 +251,7 @@ def start_download(req: DownloadRequest):
     if kind not in KINDS:
         raise HTTPException(
             status_code=400,
-            detail="kind는 auto/checkpoint/lora/vae/text_encoder/pack 중 하나예요.",
+            detail="kind는 auto/checkpoint/lora/vae/text_encoder 중 하나예요.",
         )
     source, info = classify_url(url)
 
@@ -294,14 +292,7 @@ def start_download(req: DownloadRequest):
         else:
             kind = "checkpoint"
 
-    if kind == "pack":
-        if not req.pack_dir:
-            raise HTTPException(
-                status_code=400,
-                detail="pack에는 pack_dir(팩 디렉토리명)이 필요해요.",
-            )
-        dest_dir = _resolve_dir(req.pack_dir)  # 경로 검증 + 존재 확인
-    elif kind == "lora":
+    if kind == "lora":
         dest_dir = os.path.join(models_dir(), "lora")
     elif kind == "vae":
         dest_dir = os.path.join(models_dir(), "vae")
@@ -333,11 +324,3 @@ def download_status(job_id: str):
         )
     return dict(job)
 
-
-@router.get("/api/pack-missing/{pack_name:path}")
-def pack_missing(pack_name: str):
-    """팩 구성 요소 존재 여부 (pack_status 얇은 래퍼)."""
-    from atelier.engine.anima38 import pack_status
-
-    path = _resolve_dir(pack_name)
-    return {"pack": pack_name, "status": pack_status(path)}

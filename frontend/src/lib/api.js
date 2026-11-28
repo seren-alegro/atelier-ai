@@ -27,8 +27,10 @@ export async function fetchSettingsMeta() {
 
 /** POST /api/generate — job 생성 후 폴링으로 완료 대기, 결과 URL 목록 반환.
  *  반환된 promise에 .cancel()이 있다. 30분 타임아웃.
- *  네트워크 에러 메시지는 한국어로 바꿔서 던진다. */
-export function requestGenerate(params, mode = 'txt2img', image = null, mask = null) {
+ *  네트워크 에러 메시지는 한국어로 바꿔서 던진다.
+ *  onNotices가 있으면 완료 시 job.notices(백엔드 안내 — 예: Anima LoRA
+ *  미지원)를 콜백으로 전달한다. */
+export function requestGenerate(params, mode = 'txt2img', image = null, mask = null, onNotices = null) {
   const TIMEOUT_MS = 30 * 60 * 1000;
   let cancelled = false;
   const promise = (async () => {
@@ -88,6 +90,9 @@ export function requestGenerate(params, mode = 'txt2img', image = null, mask = n
       }
       if (!job) throw new Error(t('api.noJob'));
       if (job.status === 'done') {
+        if (onNotices && Array.isArray(job.notices) && job.notices.length > 0) {
+          onNotices(job.notices);
+        }
         return job.results.map((u) => API_BASE + u);
       }
       if (job.status === 'error') {
@@ -738,9 +743,8 @@ export async function fetchSamplers() {
 }
 
 /** POST /api/downloads — URL 다운로드 시작. {job_id} 반환. */
-export async function startDownload(url, kind = 'auto', packDir = null, apiKey = '') {
+export async function startDownload(url, kind = 'auto', apiKey = '') {
   const body = { url, kind };
-  if (packDir) body.pack_dir = packDir;
   if (apiKey) body.civitai_api_key = apiKey;
   let res;
   try {

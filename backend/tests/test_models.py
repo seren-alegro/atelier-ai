@@ -67,6 +67,31 @@ def test_list_models(client):
     assert "modified" in by_name["anima.safetensors"]
 
 
+def test_scan_marks_anima_dit_checkpoints(tmp_path, monkeypatch):
+    """체크포인트 항목에 Anima DiT 여부(anima)가 실린다 (Ticket 4).
+
+    프론트가 Anima 선택 시 추천값을 자동 세팅하는 근거로 쓴다.
+    """
+    import torch
+    from safetensors.torch import save_file
+
+    d = tmp_path / "models"
+    d.mkdir()
+    save_file({"net.blocks.0.attn.weight": torch.zeros(1)},
+              str(d / "anima29.safetensors"))
+    save_file({"model.weight": torch.zeros(1)}, str(d / "sdxl.safetensors"))
+    (d / "lora").mkdir()
+    save_file({"lora.weight": torch.zeros(1)},
+              str(d / "lora" / "style.safetensors"))
+    monkeypatch.setenv("ATELIER_MODELS_DIR", str(d))
+
+    by_name = {m["name"]: m for m in models._scan()}
+    assert by_name["anima29.safetensors"]["anima"] is True
+    assert by_name["sdxl.safetensors"]["anima"] is False
+    # 체크포인트가 아닌 항목에는 anima 키가 없다
+    assert "anima" not in by_name["lora/style.safetensors"]
+
+
 def test_set_active_reloads_pipeline(client):
     r = client.post("/api/models/active", json={"name": "anima.safetensors"})
     assert r.status_code == 200
@@ -163,14 +188,14 @@ def test_get_pipeline_uses_saved_active(client, tmp_path, monkeypatch):
 def test_get_pipeline_routes_anima_dit_to_anima_pipeline(
         client, tmp_path, monkeypatch):
     """재시작 후 Anima DiT 단일 파일이 SDXL Pipeline으로 잘못 로드되지 않는다."""
-    from atelier.engine import anima38 as a38
+    from atelier.engine import anima as anima_engine
 
     class FakeAnimaPipeline(FakePipeline):
         pass
 
     monkeypatch.setattr(gen, "Pipeline", FakePipeline)
-    monkeypatch.setattr(a38, "is_anima_dit_file", lambda p: True)
-    monkeypatch.setattr(a38, "Anima2BPipeline", FakeAnimaPipeline)
+    monkeypatch.setattr(anima_engine, "is_anima_dit_file", lambda p: True)
+    monkeypatch.setattr(anima_engine, "AnimaPipeline", FakeAnimaPipeline)
     monkeypatch.setenv("ATELIER_MODEL_PATH", str(tmp_path / "anima2b.safetensors"))
     (tmp_path / "anima2b.safetensors").write_bytes(b"x")
     gen.set_pipeline(None)
@@ -219,14 +244,14 @@ def test_scan_classifies_vae_and_text_encoder(client, tmp_path):
     assert by_name["text_encoders/qwen35_4b.safetensors"]["kind"] == "text_encoder"
 
 
-def test_text_encoders_dir_not_misclassified_as_pack(client, tmp_path):
-    """text_encoders/에 qwen35_4b가 있어도 팩으로 오판하지 않는다."""
+def test_text_encoders_dir_classified_as_text_encoder(client, tmp_path):
+    """text_encoders/ 안의 파일은 text_encoder kind로만 분류된다."""
     models_dir = tmp_path / "models"
     (models_dir / "text_encoders").mkdir()
     (models_dir / "text_encoders" / "qwen35_4b.safetensors").write_bytes(b"t")
     items = models._scan()
-    assert not [m for m in items if m["kind"] == "anima38pack"]
     assert [m for m in items if m["kind"] == "text_encoder"]
+    assert all(m["kind"] != "anima38pack" for m in items)
 
 
 def test_text_encoder_select_and_clear(client, tmp_path):

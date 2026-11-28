@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Anima 2.9b / 3.8b 체크포인트 검사 스크립트.
+"""Anima 2B / 2.9B 체크포인트 검사 스크립트.
 
 safetensors 파일의 헤더만 읽어 텐서 이름·shape·dtype 목록을 덤프합니다.
 가중치를 메모리에 올리지 않으므로 수 GB 파일도 가볍게 검사할 수 있습니다.
@@ -8,8 +8,8 @@ safetensors 파일의 헤더만 읽어 텐서 이름·shape·dtype 목록을 덤
 Python 3.11+ 에서 동작합니다.
 
 사용법:
-    python3 scripts/inspect_anima.py /path/to/anima38_dit.safetensors
-    python3 scripts/inspect_anima.py *.safetensors --tokenizer-dir ./qwen35_tokenizer
+    python3 scripts/inspect_anima.py /path/to/anima_2b.safetensors
+    python3 scripts/inspect_anima.py *.safetensors --tokenizer-dir ./t5_tokenizer
     python3 scripts/inspect_anima.py model.safetensors --json-out dump.json --top 30
 
 출력 결과를 Atelier AI 개발자에게 전달하면 가중치 매핑 설계를 확정할 수 있습니다.

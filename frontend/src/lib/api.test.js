@@ -98,6 +98,40 @@ describe('requestGenerate', () => {
     p.cancel();
     await expect(p).rejects.toThrow('취소');
   });
+
+  it('완료 시 job.notices를 onNotices 콜백으로 전달한다', async () => {
+    mockPolling(() => ({
+      status: 'done',
+      results: ['/r/1.png'],
+      notices: ['Anima에서는 LoRA가 지원되지 않아 건너뜁니다.'],
+    }));
+
+    const onNotices = vi.fn();
+    const results = await requestGenerate(
+      { prompt: 'x' }, 'txt2img', null, null, onNotices);
+    expect(results).toEqual(['http://127.0.0.1:8079/r/1.png']);
+    expect(onNotices).toHaveBeenCalledTimes(1);
+    expect(onNotices).toHaveBeenCalledWith(
+      ['Anima에서는 LoRA가 지원되지 않아 건너뜁니다.']);
+  });
+
+  it('notices가 비어 있으면 onNotices를 호출하지 않는다', async () => {
+    mockPolling(() => ({ status: 'done', results: [], notices: [] }));
+
+    const onNotices = vi.fn();
+    await requestGenerate({ prompt: 'x' }, 'txt2img', null, null, onNotices);
+    expect(onNotices).not.toHaveBeenCalled();
+  });
+
+  it('notices 필드가 없어도 완료 처리가 깨지지 않는다', async () => {
+    mockPolling(() => ({ status: 'done', results: ['/r/1.png'] }));
+
+    const onNotices = vi.fn();
+    const results = await requestGenerate(
+      { prompt: 'x' }, 'txt2img', null, null, onNotices);
+    expect(results).toEqual(['http://127.0.0.1:8079/r/1.png']);
+    expect(onNotices).not.toHaveBeenCalled();
+  });
 });
 
 describe('requestAdetailer', () => {
@@ -373,7 +407,7 @@ describe('searchTags', () => {
 });
 
 describe('startDownload / fetchDownloadStatus', () => {
-  it('POST /api/downloads에 url·kind·pack_dir을 담아 보낸다', async () => {
+  it('POST /api/downloads에 url·kind를 담아 보낸다', async () => {
     mockFetchOnce(202, { job_id: 'dl123' });
     const { startDownload } = await import('./api.js');
     const res = await startDownload('https://x.com/m.safetensors', 'lora');
@@ -386,19 +420,10 @@ describe('startDownload / fetchDownloadStatus', () => {
     expect('pack_dir' in body).toBe(false);
   });
 
-  it('pack이면 pack_dir을 함께 보낸다', async () => {
-    mockFetchOnce(202, { job_id: 'dl9' });
-    const { startDownload } = await import('./api.js');
-    await startDownload('https://x.com/dit.safetensors', 'pack', 'anima38');
-    const body = JSON.parse(globalThis.fetch.mock.calls[0][1].body);
-    expect(body.kind).toBe('pack');
-    expect(body.pack_dir).toBe('anima38');
-  });
-
   it('apiKey가 있으면 civitai_api_key를 함께 보낸다', async () => {
     mockFetchOnce(202, { job_id: 'dl10' });
     const { startDownload } = await import('./api.js');
-    await startDownload('https://civitai.com/models/1', 'auto', null, 'key123');
+    await startDownload('https://civitai.com/models/1', 'auto', 'key123');
     const body = JSON.parse(globalThis.fetch.mock.calls[0][1].body);
     expect(body.civitai_api_key).toBe('key123');
   });
@@ -406,7 +431,7 @@ describe('startDownload / fetchDownloadStatus', () => {
   it('apiKey가 비어 있으면 civitai_api_key를 보내지 않는다', async () => {
     mockFetchOnce(202, { job_id: 'dl11' });
     const { startDownload } = await import('./api.js');
-    await startDownload('https://civitai.com/models/1', 'auto', null, '');
+    await startDownload('https://civitai.com/models/1', 'auto', '');
     const body = JSON.parse(globalThis.fetch.mock.calls[0][1].body);
     expect('civitai_api_key' in body).toBe(false);
   });

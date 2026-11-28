@@ -15,7 +15,6 @@
     textEncoders,
     selectTextEncoder,
     selectVae,
-    anima38packs,
   } from './models.svelte.js';
   import { startDownload, fetchDownloadStatus } from './api.js';
 
@@ -24,14 +23,12 @@
   const cns = $derived(controlnets());
   const vs = $derived(vaes());
   const tes = $derived(textEncoders());
-  const packs = $derived(anima38packs());
 
   // -- URL 다운로드 ------------------------------------------------------
   let dlUrl = $state('');
   let dlKind = $state('auto');
   let dlJob = $state(null); // {id, status, filename, downloaded_bytes, total_bytes, error}
   let dlTimer = null;
-  let packUrls = $state({}); // pack name → url
 
   function pollDownload() {
     clearInterval(dlTimer);
@@ -56,12 +53,12 @@
     }, 1000);
   }
 
-  async function beginDownload(url, kind, packDir = null) {
+  async function beginDownload(url, kind) {
     url = (url ?? '').trim();
     if (!url) return;
     try {
       const { job_id } = await startDownload(
-        url, kind, packDir, store.values.civitai_api_key || ''
+        url, kind, store.values.civitai_api_key || ''
       );
       dlJob = {
         id: job_id,
@@ -82,34 +79,11 @@
     beginDownload(dlUrl, dlKind);
   }
 
-  function onPackDownload(packName) {
-    beginDownload(packUrls[packName], 'pack', packName);
-  }
-
   function fmtDlBytes(b) {
     if (b == null) return '?';
     if (b >= 1024 ** 3) return (b / 1024 ** 3).toFixed(2) + ' GB';
     if (b >= 1024 ** 2) return (b / 1024 ** 2).toFixed(1) + ' MB';
     return Math.round(b / 1024) + ' KB';
-  }
-
-  function packRows(pack) {
-    const st = pack.pack_status ?? {};
-    return [
-      { label: t('mdl.packDit'), ok: !!st.dit, detail: st.dit ?? '' },
-      { label: t('mdl.packTe4b'), ok: !!st.qwen35_4b },
-      { label: t('mdl.packTe06b'), ok: !!st.qwen3_06b },
-      { label: t('mdl.packAdapter'), ok: !!st.adapter, detail: st.adapter ?? '' },
-      {
-        label: t('mdl.packTok'),
-        ok: (st.tokenizer_dirs ?? []).length > 0,
-      },
-      { label: t('mdl.packVae'), ok: !!st.vae_dir || !!st.vae_file },
-    ];
-  }
-
-  function packIncomplete(pack) {
-    return packRows(pack).some((r) => !r.ok);
   }
 
   function loraState(name) {
@@ -215,7 +189,7 @@
   </div>
 
   {#if modelStore.data}
-    {#if cps.length === 0 && lrs.length === 0 && packs.length === 0 && vs.length === 0 && tes.length === 0 && cns.length === 0}
+    {#if cps.length === 0 && lrs.length === 0 && vs.length === 0 && tes.length === 0 && cns.length === 0}
       <div class="gallery-empty">
         {t('mdl.empty')}<br />
         {t('mdl.emptyHint')}<br />
@@ -254,61 +228,6 @@
           </li>
         {/each}
       </ul>
-
-      <h4>{t('mdl.packTitle', { count: packs.length })}</h4>
-      {#if packs.length > 0}
-        <ul class="model-list">
-          {#each packs as p (p.name)}
-            <li class="pack-row">
-              <div class="pack-head">
-                <label class="model-row">
-                  <input
-                    type="radio"
-                    name="active-model"
-                    checked={modelStore.data.active === p.name}
-                    onchange={() => onSelect(p.name)}
-                    disabled={modelStore.loading}
-                  />
-                  <span class="model-name">{p.name}</span>
-                  <span class="model-meta">{fmtSize(p.size_mb)}</span>
-                  {#if modelStore.data.active === p.name}
-                    <span class="badge">{t('mdl.active')}</span>
-                  {/if}
-                </label>
-              </div>
-              <ul class="pack-parts">
-                {#each packRows(p) as row}
-                  <li class={row.ok ? 'ok' : 'missing'}>
-                    <span>{row.ok ? '✓' : '✗'} {row.label}</span>
-                    {#if row.detail}<span class="model-meta">{row.detail}</span>{/if}
-                  </li>
-                {/each}
-              </ul>
-              {#if packIncomplete(p)}
-                <p class="hint">{t('mdl.packMissingHint')}</p>
-                <div class="dl-row">
-                  <input
-                    class="text-input dl-url"
-                    type="url"
-                    bind:value={packUrls[p.name]}
-                    placeholder={t('mdl.dlUrlPh')}
-                  />
-                  <button
-                    class="btn"
-                    onclick={() => onPackDownload(p.name)}
-                    disabled={!(packUrls[p.name] ?? '').trim() ||
-                      (dlJob && dlJob.status === 'downloading')}
-                  >
-                    {t('mdl.dlStart')}
-                  </button>
-                </div>
-              {:else}
-                <p class="hint ok-line">✓ {t('mdl.packComplete')}</p>
-              {/if}
-            </li>
-          {/each}
-        </ul>
-      {/if}
 
       <h4>{t('mdl.loraTitle', { count: lrs.length })}</h4>
       {#if lrs.length === 0}
@@ -615,35 +534,4 @@
     background: linear-gradient(135deg, #8aa8f5, #5a76c8);
     transition: width 0.4s;
   }
-  .pack-row {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .pack-head {
-    display: flex;
-    align-items: center;
-    gap: 0.7em;
-  }
-  .pack-parts {
-    list-style: none;
-    padding: 0.4em 0 0;
-    margin: 0;
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-    gap: 0.3em 1em;
-    font-size: 0.88em;
-  }
-  .pack-parts li {
-    display: flex;
-    justify-content: space-between;
-    gap: 0.5em;
-    padding: 0;
-    background: none;
-    border: none;
-    box-shadow: none;
-  }
-  .pack-parts li.ok { color: #9fe6a8; }
-  .pack-parts li.missing { color: #f2a3a3; }
-  .pack-row .hint { margin: 0.5em 0; }
-  .ok-line { color: #9fe6a8; }
 </style>

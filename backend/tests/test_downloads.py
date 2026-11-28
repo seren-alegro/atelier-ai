@@ -212,43 +212,18 @@ def test_download_bad_kind(client, file_server):
     assert r.status_code == 400
 
 
-def test_download_pack_dir(client, file_server, tmp_path, monkeypatch):
-    pack = tmp_path / "models" / "anima38-test"
-    pack.mkdir(parents=True)
-    # 팩 판정용 최소 파일 (qwen35_4b)
-    (pack / "qwen35_4b.safetensors").write_bytes(b"x")
-    r = client.post(
-        "/api/downloads",
-        json={
-            "url": f"{file_server}/Anima-3.8B-v1.safetensors",
-            "kind": "pack",
-            "pack_dir": "anima38-test",
-        },
-    )
-    assert r.status_code == 202
-    st = _wait_done(client, r.json()["job_id"])
-    assert st["status"] == "done"
-    assert (pack / st["filename"]).is_file()
-
-
-def test_download_pack_traversal_blocked(client, file_server):
-    r = client.post(
-        "/api/downloads",
-        json={
-            "url": f"{file_server}/m.safetensors",
-            "kind": "pack",
-            "pack_dir": "../evil",
-        },
-    )
-    assert r.status_code == 400
-
-
-def test_download_pack_missing_dir_param(client, file_server):
+def test_download_pack_kind_rejected(client, file_server):
+    """pack kind는 제거됐다 — 잘못된 kind로 400."""
     r = client.post(
         "/api/downloads",
         json={"url": f"{file_server}/m.safetensors", "kind": "pack"},
     )
     assert r.status_code == 400
+
+
+def test_pack_missing_endpoint_removed(client):
+    """/api/pack-missing 엔드포인트는 제거됐다."""
+    assert client.get("/api/pack-missing/nonexistent").status_code == 404
 
 
 def test_download_status_404(client):
@@ -285,25 +260,6 @@ def test_civitai_unsupported_type(client, monkeypatch, file_server):
         json={"url": "https://civitai.com/models/1/x", "kind": "auto"},
     )
     assert r.status_code == 400
-
-
-# -- pack-missing ------------------------------------------------------------
-
-
-def test_pack_missing(client, tmp_path):
-    pack = tmp_path / "models" / "anima38p"
-    pack.mkdir(parents=True)
-    (pack / "qwen35_4b.safetensors").write_bytes(b"x")
-    r = client.get("/api/pack-missing/anima38p")
-    assert r.status_code == 200
-    body = r.json()
-    assert body["pack"] == "anima38p"
-    assert body["status"]["qwen35_4b"] is True
-    assert body["status"]["dit"] is None  # DiT 없음
-
-
-def test_pack_missing_404(client):
-    assert client.get("/api/pack-missing/nonexistent").status_code == 404
 
 
 def test_auth_headers():

@@ -159,7 +159,10 @@
     busy = true;
     try {
       const params = { ...store.values };
-      currentJob = requestGenerate(params);
+      // 백엔드 안내(예: Anima LoRA 미지원)는 job 메타로 받아 notice에 표시
+      currentJob = requestGenerate(params, 'txt2img', null, null, (notices) => {
+        notice = notices.join(' ');
+      });
       const paths = await currentJob;
       results = paths;
     } catch (e) {
