@@ -1,64 +1,66 @@
-# Anima 2B / 2.9B 전용 경량화 및 파이프라인 정비 제안서
+# Anima 2B / 2.9B 전용 파이프라인 전환 실행 명세서
 
 ## 1. 배경 및 목표
  * 현황: anima38.py에 Anima 3.8B(52블록 DiT + Qwen3.5 4B + v2_connector)의 클린룸 추정 구현체가 포함되어 있으나, 공식 데이터플로우 및 연산 순서 미공개로 인해 정상 추론이 불가능한 상태입니다.
  * 결정: Anima 3.8B 지원을 공식 중단하고, 아키텍처가 100% 호환되는 Anima Base(2B, 28블록) 및 Anima 2.9B(40블록) 단일 파이프라인으로 집중합니다.
  * 목표:
-   * 미작동하는 3.8B 관련 데드 코드 제거로 코드베이스 단순화
+   * 미작동하는 3.8B 관련 데드 코드 및 팩(Pack) 관련 경로 일괄 제거
    * generate.py와 anima.py 간 파이프라인 라우팅 불일치 해소
-   * 3D RoPE, Wan VAE 5D 텐서, Flow Matching 기본값 보완을 통한 2B/2.9B 정상 추론 보장
+   * 3D RoPE 및 패딩 채널 보완을 통한 2B/2.9B 추론 완성 (기존 VAE·스케줄러 구현체는 그대로 유지)
 
-## 2. 아키텍처 호환성 요약 (Anima 2B vs 2.9B)
-| 구성 요소 | Anima Base (2B) | Anima 2.9B | 호환 여부 |
-|---|---|---|---|
-| DiT 백본 | Cosmos-Predict2 (28블록) | Cosmos-Predict2 (40블록, 인터리빙 확장) | 동일 구조 (블록 수만 가변) |
-| 텍스트 인코더 | Qwen3-0.6B (hidden_size=1024) | Qwen3-0.6B (hidden_size=1024) | 100% 동일 |
-| 어댑터 | 내장 llm_adapter (6블록) | 내장 llm_adapter (6블록) | 100% 동일 |
-| VAE | Wan VAE (AutoencoderKLWan, 16ch) | Wan VAE (AutoencoderKLWan, 16ch) | 100% 동일 |
-| v2 커넥터 | 미사용 | 미사용 | 제거 대상 |
+## 2. 확정 기술 결정 (Architecture Decisions)
+| 항목 | 확정 결정 (구현 기준) | 근거 |
+|---|---|---|
+| VAE | AutoencoderKLQwenImage 유지 (4D 텐서 그대로 사용) | 실제 체크포인트가 qwen_image_vae.safetensors이며 현재 _decode() 코드가 이미 4D로 정상 동작함 |
+| DiT 구현 방식 | 자체 AnimaDiT 유지 + 3D RoPE 및 패딩 채널 보완 | 이미 AnimaDiT 키 매핑과 llm_adapter 가중치 로드가 검증되어 있으므로 외부 변환기 의존 없이 forward()만 완성 |
+| 샘플러 / 스케줄러 | 기존 samplers.py 전체 지원 유지 + UI 초기 추천값만 자동 세팅 | 실측 테스트에서 기존 _NoiseScheduleWrapper 기반 스케줄러들이 정상 작동하므로 기능을 제한하지 않고 초기값(Euler + sgm_uniform, CFG 4.0, Steps 30)만 권장 세팅 |
+| 모듈/참조 정리 | 하위 호환 심(Shim) 없이 전체 일괄 치환 | 테스트, 스모크 스크립트, 라우터, 프론트엔드 UI 표기까지 한 PR에서 3.8B 흔적을 완전히 제거 |
 
-## 3. 단계별 수정 계획
+## 3. 파일별 변경 명세 (티켓 분해 기준)
 
-### Step 1. 모듈 재편 및 데드 코드 제거
- * backend/atelier/engine/anima38.py를 backend/atelier/engine/anima.py로 이름을 변경합니다.
- * 제거 대상:
-   * Anima38Pipeline 클래스 및 looks_like_pack_dir(), is_anima38_pack_dir(), pack_status() 등 멀티파일 팩 탐색 로직
-   * build_connector_v2(), REMAP_ADAPTER_TO_MODULE, remap_adapter_keys()
-   * load_qwen35_te(), dequantize_fp8_state_dict(), _has_fp8_tensors()
- * 유지 및 고도화 대상:
-   * AnimaPipeline (기존 Anima2BPipeline 승격)
-   * is_anima_dit_file(), _detect_layers() (28층 / 40층 자동 판별)
+### Ticket 1. anima38.py → anima.py 전면 개편 및 3.8B 제거
+ * 대상 파일: backend/atelier/engine/anima38.py → backend/atelier/engine/anima.py
+ * 작업 내용:
+   * 3.8B 전용 코드 일괄 삭제: Anima38Pipeline, build_connector_v2, load_qwen35_te, dequantize_fp8_state_dict, looks_like_pack_dir, is_anima38_pack_dir, pack_status, REMAP_ADAPTER_TO_MODULE.
+   * Anima2BPipeline을 AnimaPipeline으로 승격 (내부 _detect_layers()가 28블록=2B, 40블록=2.9B를 자동 감지하므로 단일 클래스로 양쪽 모두 커버).
+   * 출력 파일명 접두사 통일: "anima2b-txt2img" → "anima-txt2img".
+   * _find_tokenizer() 오프라인 안전화: 로컬 디렉토리(qwen3_06b_tokenizer)가 없을 때 허깅페이스 온라인 다운로드 대신 명확한 한국어 안내 에러를 띄우거나, backend/atelier/resources/qwen3_06b_tokenizer/에 토크나이저 파일(tokenizer.json, tokenizer_config.json)을 내장해 인터넷 없이도 100% 로드되도록 고정.
 
-### Step 2. 라우팅 일관성 수정 (generate.py & models.py)
- * 문제점: generate.py의 configure()에는 is_anima_dit_file() 분기가 존재하나, 서버 재시작 후 저장된 활성 모델을 불러오는 get_pipeline()에는 해당 분기가 누락되어 일반 SDXL Pipeline으로 잘못 로드됩니다.
- * 조치:
-   * generate.py의 get_pipeline()에서 is_anima38_pack_dir 분기를 제거하고 anima.is_anima_dit_file(model_path) 분기를 추가하여 AnimaPipeline을 반환하도록 통일합니다.
-   * downloads.py의 /api/pack-missing/{pack_name} 엔드포인트를 정리하거나 제거합니다.
+### Ticket 2. 자체 AnimaDiT 3D RoPE 및 입력 패딩 채널 구현
+ * 대상 파일: backend/atelier/engine/anima.py (build_anima_dit)
+ * 작업 내용:
+   * 3D RoPE 적용: pos_embedder 버퍼(dim_spatial_range [21], dim_temporal_range [22], seq [256])를 활용해 (T=1, H=gh, W=gw) 격자 좌표 기반 3D 주파수 테이블을 생성하고, SelfAttention의 q, k에 회전 임베딩(RoPE)을 적용.
+   * x_embedder 68차원 입력 구성 확정: 패치화된 64채널(16ch × 2 × 2) 뒤에 스펙에 맞는 4채널 조건(프레임 인덱스/패딩 마스크)을 채워 Linear(68, 2048)에 전달.
 
-### Step 3. 추론 엔진 핵심 결함 수정 (anima.py)
- * 3D RoPE 및 패딩 채널 반영 (또는 CosmosTransformer3DModel 전환)
-   * 현재 AnimaDiT.forward()는 pos_embedder 버퍼(dim_spatial_range, dim_temporal_range)를 연산에 사용하지 않아 공간 위치 인코딩이 누락되어 있습니다.
-   * 권장안: diffusers 내장 CosmosTransformer3DModel에 Cosmos 2.0 키 매핑을 적용해 로드하거나, 자체 AnimaDiT 유지 시 x_embedder 입력 68채널 중 패딩 마스크 4채널과 3D RoPE 회전 행렬 연산을 추가합니다.
- * Wan VAE 5D 텐서 차원(T=1) 보정
-   * AutoencoderKLWan은 비디오 잠재 표현 형식 (B, 16, T, H, W)를 기대하므로 _decode()에서 latents.unsqueeze(2)로 프레임 차원을 추가한 뒤 디코딩하고 squeeze(2)로 복원합니다.
- * 토크나이저 오프라인 폴백 강화
-   * AnimaPipeline._find_tokenizer()에서 로컬 디렉토리가 없을 때 AutoTokenizer.from_pretrained("Qwen/Qwen3-0.6B")를 호출하는데, 인터넷이 차단된 로컬 환경에서도 동작하도록 패키징 리소스에 토크나이저 JSON을 내장합니다.
+### Ticket 3. 백엔드 라우터 및 전체 참조 일괄 치환
+ * 대상 파일:
+   * backend/atelier/api/routes/generate.py
+   * backend/atelier/api/routes/models.py
+   * backend/atelier/api/routes/downloads.py
+   * backend/tests/test_anima38.py → backend/tests/test_anima.py
+   * scripts/smoke_anima38.py → scripts/smoke_anima.py
+ * 작업 내용:
+   * generate.py: configure()와 get_pipeline() 양쪽 모두 is_anima38_pack_dir 분기를 삭제하고 anima.is_anima_dit_file(model_path) → AnimaPipeline 로드로 통일.
+   * models.py: 3.8B 팩 디렉토리 스캔 래퍼(is_anima38_pack_dir, looks_like_pack_dir 호출부) 제거 및 단일 .safetensors DiT 파일 감지(type: "anima")로 정리.
+   * downloads.py: KINDS에서 "pack" 제거, /api/pack-missing/{pack_name} 엔드포인트 삭제.
+   * tests/ 및 scripts/: test_anima38.py와 smoke_anima38.py를 anima.py 및 28블록(2B)/40블록(2.9B) 테스트 케이스로 갱신.
 
-### Step 4. Anima 전용 기본 파라미터 프리셋 적용 (settings.py / presets.py)
- * Flow Matching 모델 특성상 기존 SDXL 기본값(CFG 7.5) 사용 시 이미지 과포화가 발생합니다.
- * Anima 체크포인트 감지 시 UI 추천값 및 기본값을 아래 스펙으로 안내합니다:
-   * CFG Scale: 4.0 (권장 범위 3.5 ~ 5.0)
-   * Steps: 30 (권장 범위 28 ~ 50)
-   * Scheduler: sgm_uniform 또는 beta (Flow Shift 적용)
-   * 해상도: 1024x1024 (또는 1MP 버킷 비율)
+### Ticket 4. 프론트엔드 UI 및 Anima 초기 추천값 세팅
+ * 대상 파일: frontend/src/... (모델 탭, 다운로드 모달, 설정 패널) 및 backend/atelier/settings.py
+ * 작업 내용:
+   * 프론트엔드에서 "Anima 3.8B 팩" 관련 안내 문구, 팩 전용 다운로드 옵션(kind="pack"), 배지 표기를 제거하고 "Anima (2B / 2.9B)" 단일 표기로 통일.
+   * 기존 샘플러/스케줄러 선택지는 그대로 유지하되, Anima 체크포인트 선택 시 초기 추천값만 자동 세팅 (sampler="euler", scheduler="sgm_uniform", cfg_scale=4.0, steps=30).
 
-## 4. 부수 보안 및 안정성 개선 (권장)
- * train.py 경로 조작 차단: TrainRequest.output_name 저장 시 os.path.basename() 검증을 추가해 models/lora/ 외부 경로 쓰기를 방지합니다.
- * 동시 실행 락 적용: generate.py 추론 실행부 및 train.py 학습 실행부에 threading.Lock을 적용해 중복 클릭 시 GPU VRAM OOM을 예방합니다.
+### Ticket 5. 부수 보안 및 동시성 방어 (선별 반영)
+ * 대상 파일: backend/atelier/api/routes/train.py, generate.py
+ * 작업 내용:
+   * train.py: output_name에 os.path.basename() 검증을 적용해 경로 탈출 차단 + _train_lock 활성화로 중복 학습 실행 방지.
+   * generate.py: 추론 실행 구간에 threading.Lock을 적용해 연속 클릭 시 GPU VRAM OOM 방지.
 
-## 5. 작업 체크리스트
- * [ ] anima38.py → anima.py 리팩토링 및 3.8B 코드 삭제
- * [ ] generate.py get_pipeline() 내 AnimaPipeline 분기 동기화
- * [ ] AnimaPipeline 3D RoPE(또는 CosmosTransformer3DModel) 및 Wan VAE 5D 텐서 적용
- * [ ] downloads.py 및 models.py 내 3.8B 팩 관련 엔드포인트·UI 상태 정리
- * [ ] pytest tests/ -q 기존 테스트 통과 및 2B/2.9B 실측 생성 테스트
+## 4. 작업 체크리스트
+ * [ ] anima38.py → anima.py 리팩토링 및 3.8B 코드 삭제 (Ticket 1)
+ * [ ] AnimaDiT 3D RoPE 및 68차원 입력 패딩 처리 구현 (Ticket 2)
+ * [ ] generate.py, models.py, downloads.py, tests/, scripts/ 참조 일괄 치환 (Ticket 3)
+ * [ ] 프론트엔드 3.8B 표기 제거 및 Anima 선택 시 초기 추천값 세팅 (Ticket 4)
+ * [ ] train.py 경로 검증 및 generate.py/train.py 실행 락 적용 (Ticket 5)
+ * [ ] pytest tests/ -q 통과 및 2B/2.9B 실측 이미지 생성 검증
