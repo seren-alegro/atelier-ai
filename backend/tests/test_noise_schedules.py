@@ -8,6 +8,7 @@ torch = pytest.importorskip("torch")
 
 from atelier.engine.samplers import (
     NOISE_SCHEDULES,
+    SAMPLER_MAP,
     _NoiseScheduleWrapper,
     apply_scheduler,
     make_noise_sigmas,
@@ -133,6 +134,25 @@ def test_wrapper_delegates_attributes():
     inner.custom_attr = "hello"
     w = _NoiseScheduleWrapper(inner, "simple")
     assert w.custom_attr == "hello"
+
+
+@pytest.mark.parametrize("sampler", sorted(SAMPLER_MAP))
+def test_flow_scheduler_sigma_range_all_combos(sampler):
+    """acceptance 7번 (D11): Anima flow 주입 시 전 샘플러×스케줄 조합에서
+    첫 σ≤1.0, σ 전부 [0,1], 단조감소, max(timesteps)≤1000."""
+    pytest.importorskip("diffusers")
+    from atelier.engine.samplers import build_flow_scheduler
+
+    for schedule in NOISE_SCHEDULES:
+        try:
+            sched = build_flow_scheduler(sampler, schedule, 4)
+        except ImportError:
+            pytest.skip("스케줄러 의존성 없음 (예: lms의 scipy)")
+        sig = [float(s) for s in sched.sigmas]
+        assert sig[0] <= 1.0 + 1e-6, (sampler, schedule, sig[0])
+        assert all(0.0 <= s <= 1.0 + 1e-6 for s in sig), (sampler, schedule)
+        assert all(a >= b for a, b in zip(sig, sig[1:])), (sampler, schedule)
+        assert float(sched.timesteps.max()) <= 1000, (sampler, schedule)
 
 
 def test_apply_scheduler_wraps_only_when_needed():

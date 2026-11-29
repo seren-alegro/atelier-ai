@@ -295,6 +295,10 @@ def test_adapter_flow_with_mocks():
 def test_find_t5_tokenizer_missing_raises_korean(tmp_path, monkeypatch):
     """T5 토크나이저가 어디에도 없으면 HF 폴백 없이 한국어 에러."""
     monkeypatch.setenv("ATELIER_MODELS_DIR", str(tmp_path / "models"))
+    orig_isdir = anima.os.path.isdir
+    monkeypatch.setattr(
+        anima.os.path, "isdir",
+        lambda p: False if "t5_tokenizer" in str(p) else orig_isdir(p))
     pipe = anima.AnimaPipeline.__new__(anima.AnimaPipeline)
     with pytest.raises(RuntimeError, match="T5 토크나이저를 찾을 수 없어요"):
         pipe._find_t5_tokenizer()

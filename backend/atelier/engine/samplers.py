@@ -614,6 +614,51 @@ class _NoiseScheduleWrapper:
         return getattr(self._sched, name)
 
 
+def flow_native_sigmas(num_steps: int, shift: float = 3.0):
+    """Anima(Flow Matching) 네이티브 sigma 곡선.
+
+    ComfyUI가 FLOW 모델에서 공급하는 것과 같은 곡선으로,
+    내림차순·길이 num_steps+1·마지막 0·전부 [0, 1] 구간이다.
+    """
+    from diffusers import FlowMatchEulerDiscreteScheduler
+
+    sched = FlowMatchEulerDiscreteScheduler(shift=shift)
+    sched.set_timesteps(num_steps)
+    return [float(s) for s in sched.sigmas]
+
+
+def build_flow_scheduler(sampler_name: str, noise_schedule,
+                         num_steps: int):
+    """Anima용 스케줄러: flow native 곡선을 네이티브로 주입한다 (D11).
+
+    스케줄러 기본 config가 만드는 EDM 곡선(최대 ~157) 대신
+    flow 곡선(shift=3.0)을 네이티브로 삼아, 커스텀 노이즈 스케줄도
+    전부 [0, 1] 안에서 재구성한다. timesteps는 σ×1000으로 고정해
+    DiT 시간 조건이 학습 범위 [0, 1000]을 벗어나지 않게 한다.
+    대부분의 diffusers 스케줄러는 set_timesteps(sigmas=...)를
+    받지 않으므로, _NoiseScheduleWrapper 폴백과 같은 직접 대입 방식을 쓴다.
+    """
+    import torch
+
+    scheduler = build_scheduler(sampler_name)
+    native = flow_native_sigmas(num_steps)
+    if noise_schedule in (None, "auto", "normal"):
+        sigmas = native
+    else:
+        sigmas = make_noise_sigmas(noise_schedule, native, num_steps)
+    if type(scheduler).__name__ == "UniPCScheduler":
+        # UniPC는 use_flow_sigmas=True일 때만 sigmas 주입을 받는다
+        scheduler = type(scheduler).from_config(
+            scheduler.config, use_flow_sigmas=True)
+        scheduler.set_timesteps(sigmas=sigmas)
+        return scheduler
+    scheduler.set_timesteps(num_steps)  # 내부 상태 초기화
+    scheduler.sigmas = torch.tensor(sigmas, dtype=torch.float32)
+    n = getattr(scheduler, "num_train_timesteps", 1000) or 1000
+    scheduler.timesteps = (scheduler.sigmas[:-1] * n).long()
+    return scheduler
+
+
 def apply_scheduler(pipe, name: str, noise_schedule: str = "auto"):
     """파이프라인의 스케줄러를 교체하고 pipe를 반환한다.
 

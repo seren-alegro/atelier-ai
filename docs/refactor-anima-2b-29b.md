@@ -184,8 +184,8 @@ AnimaPipeline.txt2img:
   - [ ] 토크나이저 내장: T5는 로컬 번들 준비 완료(미커밋), Qwen3-0.6B 토크나이저 번들 잔여
 - [ ] Ticket 2: forward 완성 + 스케줄러 이식 + acceptance 7종 green
   - [x] forward 완성 (D1·D3·D4·D6·D10) + acceptance 1~6번 green
-  - [ ] 스케줄러 이식 (D11, §3.6): flow native σ 주입 — 미구현
-  - [ ] acceptance 7번: σ 범위 전 조합 assert — 미구현 (사전 수치 검증: 100조합 중 80개 성립, lms는 scipy 부재로 실행 불가, unipc는 `use_flow_sigmas` 조건부)
+  - [x] 스케줄러 이식 (D11, §3.6): flow native σ 주입 — `build_flow_scheduler`로 구현 (UniPC는 `use_flow_sigmas=True` 재생성, 그 외는 래퍼 폴백식 직접 대입 + timesteps=σ×1000). 로컬 구현 완료, 커밋 대기
+  - [x] acceptance 7번: σ 범위 전 조합 assert — 32샘플러×10스케줄=320조합 중 310개 통과, lms 10개는 scipy 부재로 skip (환경 문제)
   - [ ] §3.2 보강분: `cond * t5_weights`(emphasis) 곱셈, Qwen pad 이후 attention mask zeroing — 미구현
 - [x] Ticket 3: 라우터·테스트·스크립트 치환
 - [x] Ticket 4: 프론트 정리 + 추천값 (LoRA 안내는 job `notices` 메타 + 화면 표시)

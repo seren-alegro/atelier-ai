@@ -892,7 +892,6 @@ class AnimaPipeline:
 
     def txt2img(self, params: dict, loras: dict | None = None) -> list[str]:
         import torch
-        from atelier.engine.samplers import build_scheduler
         from atelier.settings import defaults as _defaults
 
         # LoRA 미지원 안내는 print 대신 last_notices에 남겨
@@ -904,11 +903,11 @@ class AnimaPipeline:
         kwargs, seed = self._common_kwargs(params)
         sampler_name = params.get("sampler", _defaults()["sampler"])
         noise_schedule = params.get("scheduler", _defaults()["scheduler"])
-        from atelier.engine.samplers import _NoiseScheduleWrapper
-        scheduler = build_scheduler(sampler_name)
-        if noise_schedule not in (None, "auto", "normal"):
-            scheduler = _NoiseScheduleWrapper(scheduler, noise_schedule)
-        scheduler.set_timesteps(kwargs["num_inference_steps"])
+        from atelier.engine.samplers import build_flow_scheduler
+        # D11: 스케줄러 기본 config의 EDM 곡선이 아니라
+        # flow native σ 곡선(shift=3.0)을 공급한다 (명세서 §3.6)
+        scheduler = build_flow_scheduler(
+            sampler_name, noise_schedule, kwargs["num_inference_steps"])
 
         cond, neg_cond = self.encode_prompt(kwargs["prompt"],
                                             kwargs["negative_prompt"])
