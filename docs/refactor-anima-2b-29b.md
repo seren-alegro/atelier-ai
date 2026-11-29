@@ -191,7 +191,7 @@ AnimaPipeline.txt2img:
 - [x] Ticket 4: 프론트 정리 + 추천값 (LoRA 안내는 job `notices` 메타 + 화면 표시)
 - [x] Ticket 5: 경로 검증 + 실행 락 + CFG 수정
 - [x] Ticket 6: CI 게이트 (test.yml 신설·release 게이트, 워크플로 파일은 웹 UI 업로드로 반영·SHA 검증 완료)
-  - [ ] GPU 스모크 수동 체크리스트 박제 — §5-3과 함께 잔여
+  - [x] GPU 스모크 수동 체크리스트 박제 — `docs/gpu-smoke-checklist.md` (실행 자체는 §5-3으로 잔여)
 - [ ] §5 검증 1~4 통과 (특히 4: ComfyUI 재현 비교)
   - [x] 1. CPU 단위: acceptance 7종 전체 green (357 passed, lms만 scipy 부재로 skip)
   - [ ] 2. VAE 단독 왕복
