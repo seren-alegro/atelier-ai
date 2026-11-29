@@ -279,7 +279,7 @@ def test_adapter_flow_with_mocks():
     class FakeTE:
         def __call__(self, **kw):
             return SimpleNamespace(
-                last_hidden_state=torch.randn(1, 4, 32))
+                last_hidden_state=torch.randn(1, 2, 32))
 
     def fake_t5(text, **kw):
         return {"input_ids": torch.tensor([[5, 7, 9]])}
@@ -358,9 +358,61 @@ def test_detect_layers_rejects_other_counts(tmp_path):
 def test_find_tokenizer_missing_raises_korean(tmp_path, monkeypatch):
     """리소스·모델 폴더 어디에도 없으면 HF 폴백 없이 한국어 에러."""
     monkeypatch.setenv("ATELIER_MODELS_DIR", str(tmp_path / "models"))
+    orig_isdir = anima.os.path.isdir
+    monkeypatch.setattr(
+        anima.os.path, "isdir",
+        lambda p: False if "qwen3_06b_tokenizer" in str(p)
+        else orig_isdir(p))
     pipe = anima.AnimaPipeline.__new__(anima.AnimaPipeline)
     with pytest.raises(RuntimeError, match="토크나이저를 찾을 수 없어요"):
         pipe._find_tokenizer()
+
+
+def test_find_tokenizer_loads_bundled_resource():
+    """내장 리소스(resources/qwen3_06b_tokenizer)에서 오프라인 로드."""
+    pipe = anima.AnimaPipeline.__new__(anima.AnimaPipeline)
+    tok = pipe._find_tokenizer()
+    assert tok.pad_token_id == 151643
+
+
+def test_encode_prompt_zeroes_qwen_pad_hidden():
+    """§3.2: Qwen hidden의 pad 위치는 cross-attn context 전에 0이 된다."""
+    torch = pytest.importorskip("torch")
+    from types import SimpleNamespace
+    cfg = _adapter_tiny_cfg()
+    dit = anima.build_anima_dit(cfg)
+    recorded = {}
+
+    class RecordingAdapter(torch.nn.Module):
+        def forward(self, t5_ids, context):
+            recorded["context"] = context.clone()
+            return torch.zeros(1, t5_ids.shape[1], cfg.adapter_dim)
+
+    dit.llm_adapter = RecordingAdapter()
+    pipe = anima.AnimaPipeline.__new__(anima.AnimaPipeline)
+    pipe._config = cfg
+    pipe._dit = dit
+    pipe.device = "cpu"
+    pipe._t5tok = None
+
+    def fake_tok06(text, **kw):
+        return {"input_ids": torch.tensor([[1, 2, 0, 0]]),
+                "attention_mask": torch.tensor([[1, 1, 0, 0]])}
+
+    class FakeTE:
+        def __call__(self, **kw):
+            return SimpleNamespace(
+                last_hidden_state=torch.ones(1, 4, cfg.adapter_dim))
+
+    def fake_t5(text, **kw):
+        return {"input_ids": torch.tensor([[5, 7, 9]])}
+
+    pipe._tok06 = fake_tok06
+    pipe._te06 = FakeTE()
+    pipe.encode_prompt("hello", "", t5_tokenizer=fake_t5)
+    ctx = recorded["context"]
+    assert torch.all(ctx[0, :2] == 1)
+    assert torch.all(ctx[0, 2:] == 0)
 
 
 # -- 파이프라인 동작 ---------------------------------------------------------------

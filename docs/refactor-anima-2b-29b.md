@@ -181,19 +181,19 @@ AnimaPipeline.txt2img:
 
 - [x] Ticket 0: D1 골든 테스트 + adaLN 트레이싱 (골든 green까지 완료, `t_embedding_norm`은 sinusoidal 직후로 확정)
 - [x] Ticket 1: anima.py 개편·3.8B 제거 (connector 생성 라인 포함, 원격 푸시·구 파일 삭제 완료)
-  - [ ] 토크나이저 내장: T5는 로컬 번들 준비 완료(미커밋), Qwen3-0.6B 토크나이저 번들 잔여
+  - [ ] 토크나이저 내장: T5 번들 커밋·푸시 완료(spiece.model은 바이너리라 원격 제외, tokenizer.json으로 로드 가능), Qwen3-0.6B 번들은 로컬 준비 완료(미커밋)
 - [ ] Ticket 2: forward 완성 + 스케줄러 이식 + acceptance 7종 green
   - [x] forward 완성 (D1·D3·D4·D6·D10) + acceptance 1~6번 green
-  - [x] 스케줄러 이식 (D11, §3.6): flow native σ 주입 — `build_flow_scheduler`로 구현 (UniPC는 `use_flow_sigmas=True` 재생성, 그 외는 래퍼 폴백식 직접 대입 + timesteps=σ×1000). 로컬 구현 완료, 커밋 대기
+  - [x] 스케줄러 이식 (D11, §3.6): flow native σ 주입 — `build_flow_scheduler`로 구현 (UniPC는 `use_flow_sigmas=True` 재생성, 그 외는 래퍼 폴백식 직접 대입 + timesteps=σ×1000). 커밋·푸시 완료
   - [x] acceptance 7번: σ 범위 전 조합 assert — 32샘플러×10스케줄=320조합 중 310개 통과, lms 10개는 scipy 부재로 skip (환경 문제)
-  - [ ] §3.2 보강분: `cond * t5_weights`(emphasis) 곱셈, Qwen pad 이후 attention mask zeroing — 미구현
+  - [ ] §3.2 보강분: Qwen pad 이후 attention mask zeroing은 구현 완료(로컬, 미커밋). `cond * t5_weights`(emphasis) 곱셈은 잔여 — 앱 전체에 emphasis 구문 파서가 없어(plain 문자열만 존재) 파서 도입 여부·방식 결정 필요
 - [x] Ticket 3: 라우터·테스트·스크립트 치환
 - [x] Ticket 4: 프론트 정리 + 추천값 (LoRA 안내는 job `notices` 메타 + 화면 표시)
 - [x] Ticket 5: 경로 검증 + 실행 락 + CFG 수정
 - [x] Ticket 6: CI 게이트 (test.yml 신설·release 게이트, 워크플로 파일은 웹 UI 업로드로 반영·SHA 검증 완료)
   - [ ] GPU 스모크 수동 체크리스트 박제 — §5-3과 함께 잔여
 - [ ] §5 검증 1~4 통과 (특히 4: ComfyUI 재현 비교)
-  - [ ] 1. CPU 단위: acceptance 7번 잔여
+  - [x] 1. CPU 단위: acceptance 7종 전체 green (357 passed, lms만 scipy 부재로 skip)
   - [ ] 2. VAE 단독 왕복
   - [ ] 3. GPU 실측 스모크
   - [ ] 4. ComfyUI 재현 비교 (pos_embedder 버퍼 해석 확정 포함)

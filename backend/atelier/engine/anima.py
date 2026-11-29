@@ -833,6 +833,11 @@ class AnimaPipeline:
                 out = self._te06(**ids)
             hidden = (out.last_hidden_state
                       if hasattr(out, "last_hidden_state") else out[0])
+            # pad 위치의 hidden은 cross-attn context로 쓰면 안 되므로
+            # attention mask로 0으로 만든다 (명세서 §3.2).
+            mask = ids.get("attention_mask")
+            if mask is not None:
+                hidden = hidden * mask.unsqueeze(-1).to(hidden.dtype)
             t5_ids = tok5(text, return_tensors="pt", truncation=True,
                           max_length=512)["input_ids"].to(self.device)
             cond = self._dit.llm_adapter(t5_ids, hidden)
